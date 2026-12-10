@@ -468,13 +468,21 @@ plot:       ld a,d
             cp 240
             ret nc
             call pixaddr
-putpix:     ld a,c
+putpix:     ld a,(xormode)
+            or a
+            jr nz,.x
+            ld a,c
             cpl
             and (hl)
             ld b,a
             ld a,(cpat)
             and c
             or b
+            ld (hl),a
+            ret
+.x:         ld a,(cpat)             ; XOR mód (BASIC MODE 3)
+            and c
+            xor (hl)
             ld (hl),a
             ret
 
@@ -941,40 +949,39 @@ intro:      ld hl,PAL_INTRO
             xor a
             call cls
             call intro_text
-            ; „legyező”: a vonalak a háttér színével törlik a szöveget
+            ; fénysugár (BASIC 6. sor): XOR-ral rajzolt legyező a (128,65)
+            ; csúcsból; a vezető vonal után 20 képponttal a záró vonal ugyanazt
+            ; újra XOR-olja, így csak egy keskeny fénysáv fut át a szövegen.
+            ; A 3. szín a háttéren láthatatlan (= 0. szín), a szövegen a 2.
+            ; színt az 1. (világos) színre váltja.
+            ld a,1
+            ld (xormode),a
             ld a,3
             call set_color
-            ld b,20
+            ld b,0                  ; vezető vonal: x = 0,2,..,254
 .fan:       push bc
-            ld a,128
-            ld (lx0),a
-            ld a,64
-            ld (ly0),a
             ld a,b
-            ld (lx1),a
-            ld a,112
-            ld (ly1),a
-            call line
+            call beam
             pop bc
             push bc
-            ld a,128
-            ld (lx0),a
-            ld a,64
-            ld (ly0),a
             ld a,b
-            sub 20
-            ld (lx1),a
-            ld a,112
-            ld (ly1),a
-            call line
+            sub 20                  ; záró vonal: x-20 (ha >= 0)
+            call nc,beam
             halt
             pop bc
             inc b
             inc b
+            jr nz,.fan              ; 254+2 = 0: vége
+            ld b,236                ; a maradék záró vonalak
+.f4:        push bc
             ld a,b
-            cp 0
-            jr nz,.fan
-            call intro_text
+            call beam
+            halt
+            halt
+            pop bc
+            inc b
+            inc b
+            jr nz,.f4
             ; felfutó hang
             ld c,0
 .v1:        ld de,3800
@@ -999,7 +1006,7 @@ intro:      ld hl,PAL_INTRO
             ld c,a
             cp 16
             jr c,.v1
-            ; csillogás
+            ; csillogás (BASIC 9-10. sor): XOR-ral nő, majd ugyanígy eltűnik
             ld a,1
             call set_color
             ld c,0
@@ -1020,6 +1027,8 @@ intro:      ld hl,PAL_INTRO
             pop bc
             dec c
             jp p,.st2
+            xor a
+            ld (xormode),a
             ; lecsengő hang
             ld c,15
 .v2:        ld de,4000
@@ -1049,39 +1058,52 @@ intro:      ld hl,PAL_INTRO
             djnz .w
             ret
 
+STARX       equ 191             ; a „COMPUTER” szó vége
+STARY       equ 90
+; a fénysugár egy vonala: (128,65) -> (A,110)
+beam:       ld (lx1),a
+            ld a,128
+            ld (lx0),a
+            ld a,65
+            ld (ly0),a
+            ld a,110
+            ld (ly1),a
+            jp line
+
 ; a csillag: C = méret (képpont)
-star:       ; vízszintes
-            ld a,210
+star:       ; vízszintes (STARX+c,STARY) -> (STARX-c,STARY)
+            ld a,STARX
+            add a,c
+            ld (lx0),a
+            ld a,STARX
             sub c
-            ld e,a
-            ld d,89
-            ld a,c
-            add a,a
-            inc a
-            ld b,a
+            ld (lx1),a
+            ld a,STARY
+            ld (ly0),a
+            ld (ly1),a
             push bc
-            call hline
+            call line
             pop bc
-            ; ferde: (210-c, 89) -> (210, 89+c)
-            ld a,210
+            ; ferde: (STARX-c, STARY) -> (STARX, STARY+c)
+            ld a,STARX
             sub c
             ld (lx0),a
-            ld a,89
+            ld a,STARY
             ld (ly0),a
-            ld a,210
+            ld a,STARX
             ld (lx1),a
-            ld a,89
+            ld a,STARY
             add a,c
             ld (ly1),a
             push bc
             call line
             pop bc
             ; függőleges
-            ld e,210
-            ld a,89
+            ld e,STARX
+            ld a,STARY
             sub c
             ld d,a
-            ld a,89
+            ld a,STARY
             add a,c
             ld b,a
             jp vline
@@ -3798,6 +3820,7 @@ tfgp:       db 0
 tbg:        db 0
 tbgp:       db 0
 dtmp:       db 0
+xormode:    db 0
 lx0:        db 0
 ly0:        db 0
 lx1:        db 0
