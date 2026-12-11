@@ -114,25 +114,6 @@ start:      di
             ld (seed),hl
             ld a,0FFh
             ld (thumb_dirty),a
-            ; a CRTC „cursor” megszakítás a 40. TV-sorba (10. karaktersor,
-            ; 0. TV-sor, 63. bájt): így a felül lévő futószöveg (29..38. sor)
-            ; frissítésére majdnem egy teljes képkocka marad, nem „hullámzik”
-            ld a,10
-            out (70h),a
-            xor a
-            out (71h),a             ; R10 = 0 (engedélyezve, 0. TV-sor)
-            ld a,11
-            out (70h),a
-            xor a
-            out (71h),a             ; R11 = 0
-            ld a,14
-            out (70h),a
-            ld a,high (10*64+63)
-            out (71h),a
-            ld a,15
-            out (70h),a
-            ld a,low (10*64+63)
-            out (71h),a
             im 1
             out (7),a
             ei
@@ -184,6 +165,44 @@ isr:        push af
             pop de
             pop bc
             pop af
+            ei
+            ret
+
+; A = TV-sor (0..239): a CRTC „cursor” megszakítás helye (a sor 63. bájtja).
+; A képkockánkénti munka a megszakítás után indul, így ami a megszakítás
+; sora fölött van, azt a sugár csak egy majdnem teljes kép múlva éri el.
+; Menü/játék: a 40. sor (a 29..38. sori futószöveg alatt); intro: a 104.
+set_irq:    di
+            ld c,a
+            and 3
+            ld b,a                  ; R10 = R11 = TV-sor a karaktersoron belül
+            ld a,10
+            out (70h),a
+            ld a,b
+            out (71h),a
+            ld a,11
+            out (70h),a
+            ld a,b
+            out (71h),a
+            ld a,c                  ; a karaktersor * 64 + 63
+            and 0FCh
+            ld l,a
+            ld h,0
+            add hl,hl
+            add hl,hl
+            add hl,hl
+            add hl,hl
+            ld a,l
+            or 63
+            ld l,a
+            ld a,14
+            out (70h),a
+            ld a,h
+            out (71h),a
+            ld a,15
+            out (70h),a
+            ld a,l
+            out (71h),a
             ei
             ret
 
@@ -975,7 +994,9 @@ str_cat:    ld a,(hl)
 ; bevezető (mint a BASIC 4-13. sora)
 ; ============================================================================
 PAL_INTRO:  db 01h,54h,14h,01h, 02h
-intro:      ld hl,PAL_INTRO
+intro:      ld a,104                ; a csillag (80..100. sor) alá
+            call set_irq
+            ld hl,PAL_INTRO
             call set_palette
             xor a
             call cls
@@ -1019,20 +1040,21 @@ intro:      ld hl,PAL_INTRO
             call play_seq
             ld a,1
             call set_color
+            ; a csillag kirajzolva, egy kép, majd ugyanazzal az XOR-ral törölve
             ld c,0
-.st:        push bc
-            call star
-            halt
-            pop bc
+.st:        call star_flash         ; nő: 0..10
             inc c
             ld a,c
             cp 11
             jr c,.st
+            ld b,4                  ; teljes méretben kitart
+.hold:      push bc
             ld c,10
-.st2:       push bc
-            call star
-            halt
+            call star_flash
             pop bc
+            djnz .hold
+            ld c,10
+.st2:       call star_flash         ; visszahúzódik: 10..0
             dec c
             jp p,.st2
             xor a
@@ -1056,42 +1078,109 @@ beam:       ld (lx1),a
             jp line
 
 ; a csillag: C = méret (képpont)
-star:       ; vízszintes (STARX+c,STARY) -> (STARX-c,STARY)
-            ld a,STARX
-            add a,c
-            ld (lx0),a
-            ld a,STARX
-            sub c
-            ld (lx1),a
-            ld a,STARY
-            ld (ly0),a
-            ld (ly1),a
-            push bc
-            call line
+; C = méret: a csillag kirajzolása, 1 kép várás, törlés (C megmarad)
+star_flash: push bc
+            call star
+            halt
             pop bc
-            ; ferde: (STARX-c, STARY) -> (STARX, STARY+c)
-            ld a,STARX
-            sub c
-            ld (lx0),a
-            ld a,STARY
-            ld (ly0),a
-            ld a,STARX
-            ld (lx1),a
-            ld a,STARY
-            add a,c
-            ld (ly1),a
             push bc
-            call line
+            call star
             pop bc
-            ; függőleges
-            ld e,STARX
-            ld a,STARY
+            ret
+
+; a csillag XOR-ral: vízszintes és függőleges vonal (±C), átlósan
+; egy rövidebb X (±C/2), és a középpont (4 vonal XOR-ja kioltaná).
+; Közvetlen képpontírással, hogy a törlés + rajzolás bőven beférjen egy képbe.
+star:       ld a,c
+            ld (star_c),a
+            srl a
+            ld (star_d),a
+            ; vízszintes: (X-c, Y), 2c+1 képpont
+            ld a,STARX
             sub c
-            ld d,a
-            ld a,STARY
-            add a,c
+            ld e,a
+            ld d,STARY
+            call pixaddr
+            ld a,(star_c)
+            add a,a
+            inc a
             ld b,a
-            jp vline
+.h:         ld a,(cpat)
+            and c
+            xor (hl)
+            ld (hl),a
+            rrc c
+            jr nc,.h1
+            inc hl
+.h1:        djnz .h
+            ; függőleges: (X, Y-c), 2c+1 képpont
+            ld a,(star_c)
+            ld b,a
+            ld a,STARY
+            sub b
+            ld d,a
+            ld e,STARX
+            call pixaddr
+            ld a,(star_c)
+            add a,a
+            inc a
+            ld b,a
+            ld de,64
+.v:         ld a,(cpat)
+            and c
+            xor (hl)
+            ld (hl),a
+            add hl,de
+            djnz .v
+            ; átló: (X-d, Y-d) -> (X+d, Y+d)
+            ld a,(star_d)
+            ld h,a
+            ld a,STARX
+            sub h
+            ld e,a
+            ld a,STARY
+            sub h
+            ld d,a
+            ld a,h
+            add a,a
+            inc a
+            ld b,a
+.d1:        push bc
+            push de
+            call plot
+            pop de
+            pop bc
+            inc e
+            inc d
+            djnz .d1
+            ; átló: (X-d, Y+d) -> (X+d, Y-d)
+            ld a,(star_d)
+            ld h,a
+            ld a,STARX
+            sub h
+            ld e,a
+            ld a,STARY
+            add a,h
+            ld d,a
+            ld a,h
+            add a,a
+            inc a
+            ld b,a
+.d2:        push bc
+            push de
+            call plot
+            pop de
+            pop bc
+            inc e
+            dec d
+            djnz .d2
+            ; a középpont
+            ld d,STARY
+            ld e,STARX
+            call plot
+            ld a,(star_c)
+            ld c,a
+            ret
 
 intro_text: ld a,2
             ld c,0FFh
@@ -1117,7 +1206,9 @@ SCROLL_Y    equ 29
 MUSIC_GAP   equ 4               ; a menüzene: 9+4 kép hangonként (a BASIC-ben a
                                 ; futószöveg kiírása adta ezt a szünetet)
 
-menu:       call snd_stop
+menu:       ld a,40
+            call set_irq
+            call snd_stop
             xor a
             ld (timer_on),a
             ld hl,PAL_MENU
@@ -3814,6 +3905,8 @@ tbg:        db 0
 tbgp:       db 0
 dtmp:       db 0
 xormode:    db 0
+star_c:     db 0
+star_d:     db 0
 lx0:        db 0
 ly0:        db 0
 lx1:        db 0
