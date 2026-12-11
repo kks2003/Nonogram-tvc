@@ -30,6 +30,8 @@ RUNBUF      equ 0860h           ; a futamok (8 bájt) a sorellenőrzéshez
 STRBUF      equ 0870h           ; szövegpuffer (64 bájt)
 NUMBUF      equ 08B0h           ; a num_str puffere (8 bájt)
 VARS_END    equ 08C0h
+T11H        equ 0C00h           ; a betűrajzoló maszktáblái (256 + 256 bájt)
+T11L        equ 0D00h
 SCRBUF      equ 0900h           ; a futószöveg 1 bit/képpont puffere (10 x 30 bájt)
 
 ; ---- színek -------------------------------------------------------------------
@@ -112,6 +114,7 @@ start:      di
             ld (39h),hl
             ld hl,1234h
             ld (seed),hl
+            call make_t11
             ld a,0FFh
             ld (thumb_dirty),a
             im 1
@@ -630,13 +633,33 @@ vline:      ld a,b
             ret c
             inc a
             ld b,a
-.l:         push bc
+            ld a,(xormode)
+            or a
+            jr nz,.slow
+            call pixaddr            ; HL = cím, C = maszk
+            ld d,c
+            ld a,(cpat)
+            and c
+            ld e,a                  ; a képpont színe a maszkban
+.l:         ld a,(hl)               ; (régi ^ szín) & maszk ^ régi
+            xor e
+            and d
+            xor (hl)
+            ld (hl),a
+            ld a,l
+            add a,64
+            ld l,a
+            jr nc,.n
+            inc h
+.n:         djnz .l
+            ret
+.slow:      push bc                 ; XOR módban képpontonként
             push de
             call plot
             pop de
             pop bc
             inc d
-            djnz .l
+            djnz .slow
             ret
 
 ; egyenes (Bresenham): (lx0,ly0) -> (lx1,ly1), szín: cpat
@@ -761,9 +784,14 @@ set_palette:
 ; szöveg (6 x 10 képpontos betűk)
 ; ============================================================================
 ; A = karakter a (tx, ty) helyre; tfg = tinta, tbg = papír (0FFh: átlátszó)
+; A = karakter a (tx, ty) helyre, 6x10 képpont; tinta: tfgp, papír: tbgp
+; (tbg = 0FFh: átlátszó). Soronként a betű 6 bitjét eltolja (tx & 3) képponttal,
+; a T11H / T11L táblából kapja a 2-3 érintett bájt maszkját, és bájtonként
+; (régi ^ tinta) & maszk ^ régi írással rakja ki.
 draw_char:  push hl
             push de
             push bc
+            push iy
             sub 20h
             jr nc,.ok
             xor a
@@ -780,57 +808,185 @@ draw_char:  push hl
             add hl,de               ; *10
             ld de,FONT
             add hl,de
-            ex de,hl                ; DE = a betű képe
+            push hl
+            pop iy                  ; IY = a betű képe
+            ; a sorok száma: legfeljebb 10, a képernyő aljáig
             ld a,(ty)
-            ld (gy_),a
-            ld b,10
-.row:       push bc
-            ld a,(de)
-            inc de
-            push de
-            ld (gbits),a
-            ld a,(gy_)
             cp 240
-            jr nc,.skip
+            jp nc,.adv
+            ld b,a
+            ld a,240
+            sub b
+            cp 10
+            jr c,.rc
+            ld a,10
+.rc:        ld (dc_rows),a
+            ; eltolás a bájton belül (x & 3), hány bájtot érint (2 vagy 3)
+            ld a,(tx)
+            and 3
+            ld (dc_s),a
+            cp 3
+            ld a,2
+            jr c,.nb
+            inc a
+.nb:        ld (dc_n),a
+            ld a,(ty)
             ld d,a
             ld a,(tx)
             ld e,a
             call pixaddr
-            ld b,6
-.col:       ld a,(gbits)
-            add a,a
-            ld (gbits),a
-            jr nc,.paper
-            ld a,(tfgp)
-            jr .put
-.paper:     ld a,(tbg)
+            ex de,hl                ; DE = az első bájt
+            ld a,(tbg)
             cp 0FFh
-            jr z,.nxt
-            ld a,(tbgp)
-.put:       ld e,a
-            ld a,c
-            cpl
-            and (hl)
-            ld d,a
-            ld a,e
-            and c
-            or d
+            call nz,dc_paper        ; nem átlátszó: előbb a papír
+.row:       ld a,(iy+0)
+            inc iy
+            ld b,a
+            ld c,0
+            ld a,(dc_s)
+            or a
+            jr z,.ns
+.sh:        srl b
+            rr c
+            dec a
+            jr nz,.sh
+.ns:        ld l,b
+            ld h,high T11H
+            ld b,(hl)               ; 1. bájt maszkja
+            inc h                   ; T11L
+            ld a,(hl)               ; 2. bájt
+            ld l,c
+            dec h
+            ld c,(hl)               ; 3. bájt
+            ld h,a
+            ld a,(tfgp)
+            ld l,a
+            ex de,hl                ; HL = képernyő, D = 2. maszk, E = tinta
+            push hl
+            ld a,(hl)
+            xor e
+            and b
+            xor (hl)
             ld (hl),a
-.nxt:       rrc c
-            jr nc,.n2
             inc hl
-.n2:        djnz .col
-.skip:      ld hl,gy_
-            inc (hl)
-            pop de
-            pop bc
-            djnz .row
-            ld a,(tx)
+            ld a,(hl)
+            xor e
+            and d
+            xor (hl)
+            ld (hl),a
+            ld a,(dc_n)
+            cp 3
+            jr c,.two
+            inc hl
+            ld a,(hl)
+            xor e
+            and c
+            xor (hl)
+            ld (hl),a
+.two:       pop hl
+            ld bc,64
+            add hl,bc
+            ex de,hl                ; DE = a következő sor
+            ld hl,dc_rows
+            dec (hl)
+            jr nz,.row
+.adv:       ld a,(tx)
             add a,6
             ld (tx),a
+            pop iy
             pop bc
             pop de
             pop hl
+            ret
+
+; a betűhely kitöltése papírral: DE = az első bájt, dc_rows sor, dc_s, dc_n
+dc_paper:   push de
+            ld a,(dc_s)
+            ld b,0FCh
+            ld c,0
+            or a
+            jr z,.ns
+.sh:        srl b
+            rr c
+            dec a
+            jr nz,.sh
+.ns:        ld l,b
+            ld h,high T11H
+            ld b,(hl)
+            inc h
+            ld a,(hl)
+            ld l,c
+            dec h
+            ld c,(hl)
+            ld h,a
+            ld a,(tbgp)
+            ld l,a
+            ex de,hl                ; HL = képernyő, B/D/C = maszkok, E = papír
+            ld a,(dc_rows)
+.r:         push af
+            push hl
+            ld a,(hl)
+            xor e
+            and b
+            xor (hl)
+            ld (hl),a
+            inc hl
+            ld a,(hl)
+            xor e
+            and d
+            xor (hl)
+            ld (hl),a
+            ld a,(dc_n)
+            cp 3
+            jr c,.two
+            inc hl
+            ld a,(hl)
+            xor e
+            and c
+            xor (hl)
+            ld (hl),a
+.two:       pop hl
+            push bc
+            ld bc,64
+            add hl,bc
+            pop bc
+            pop af
+            dec a
+            jr nz,.r
+            pop de
+            ret
+
+; a T11H / T11L táblák: [i] = (i >> 4) * 11h, ill. (i & 0Fh) * 11h
+; (egy 4 képpontos félbájt -> a két színbitre kiterjesztett bájtmaszk)
+make_t11:   ld hl,T11H
+            ld b,0
+.l:         ld a,b
+            rrca
+            rrca
+            rrca
+            rrca
+            and 0Fh
+            ld c,a
+            rlca
+            rlca
+            rlca
+            rlca
+            or c
+            ld (hl),a
+            inc h
+            ld a,b
+            and 0Fh
+            ld c,a
+            rlca
+            rlca
+            rlca
+            rlca
+            or c
+            ld (hl),a
+            dec h
+            inc l
+            inc b
+            jr nz,.l
             ret
 
 ; tinta és papír: A = tinta, C = papír (0FFh: átlátszó)
@@ -1757,11 +1913,6 @@ help_screen:
             ld a,d
             add a,10
             ld d,a
-            push hl
-            ld b,4
-.w:         halt
-            djnz .w
-            pop hl
             jr .l
 .end:       ld a,2
             ld c,0FFh
@@ -3923,6 +4074,9 @@ tx:         db 0
 ty:         db 0
 gy_:        db 0
 gbits:      db 0
+dc_rows:    db 0
+dc_s:       db 0
+dc_n:       db 0
 tfg:        db 0
 tfgp:       db 0
 tbg:        db 0
