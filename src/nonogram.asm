@@ -1203,7 +1203,7 @@ T_ASM:      db "ASSEMBLY",0
 ; ============================================================================
 PAL_MENU:   db 01h,44h,54h,00h, 02h
 SCROLL_Y    equ 29
-MUSIC_GAP   equ 4               ; a menüzene: 9+4 kép hangonként (a BASIC-ben a
+MUSIC_GAP   equ 2               ; a menüzene: 9+2 kép hangonként (a BASIC-ben a
                                 ; futószöveg kiírása adta ezt a szünetet)
 
 menu:       ld a,40
@@ -1516,8 +1516,30 @@ menu_5:     ld a,4
 
 menu_6:     ld a,5
             call menu_mark
+            call menu_wipe
             call snd_stop
             jp help_screen
+
+; a menü letörlése „redőnnyel”: 16 képpontos sávokban, képenként egy
+; újabb sorral, 16 kép alatt (a zene közben szól)
+menu_wipe:  xor a
+            call set_color
+            ld c,0
+.s:         halt
+            ld d,c
+.l:         ld e,0
+            ld b,0
+            call hline_full
+            ld a,d
+            add a,16
+            ld d,a
+            cp 240
+            jr c,.l
+            inc c
+            ld a,c
+            cp 16
+            jr c,.s
+            ret
 
 ; ---- 4. szint kiválasztása ----------------------------------------------------
 menu_4:     ld a,3
@@ -3236,7 +3258,8 @@ cursor_show:
 ; ============================================================================
 ; a játék
 ; ============================================================================
-game:       call snd_stop
+game:       call menu_wipe
+            call snd_stop
             call calc_clues
             call layout
             ; az üres sorokat / oszlopokat X-szel jelöljük (mint az eredeti)
