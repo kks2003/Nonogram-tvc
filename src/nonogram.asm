@@ -30,6 +30,7 @@ RUNBUF      equ 0860h           ; a futamok (8 bájt) a sorellenőrzéshez
 STRBUF      equ 0870h           ; szövegpuffer (64 bájt)
 NUMBUF      equ 08B0h           ; a num_str puffere (8 bájt)
 VARS_END    equ 08C0h
+SCRBUF      equ 0900h           ; a futószöveg 1 bit/képpont puffere (10 x 30 bájt)
 
 ; ---- színek -------------------------------------------------------------------
 C_BG        equ 0
@@ -113,6 +114,25 @@ start:      di
             ld (seed),hl
             ld a,0FFh
             ld (thumb_dirty),a
+            ; a CRTC „cursor” megszakítás a 40. TV-sorba (10. karaktersor,
+            ; 0. TV-sor, 63. bájt): így a felül lévő futószöveg (29..38. sor)
+            ; frissítésére majdnem egy teljes képkocka marad, nem „hullámzik”
+            ld a,10
+            out (70h),a
+            xor a
+            out (71h),a             ; R10 = 0 (engedélyezve, 0. TV-sor)
+            ld a,11
+            out (70h),a
+            xor a
+            out (71h),a             ; R11 = 0
+            ld a,14
+            out (70h),a
+            ld a,high (10*64+63)
+            out (71h),a
+            ld a,15
+            out (70h),a
+            ld a,low (10*64+63)
+            out (71h),a
             im 1
             out (7),a
             ei
@@ -227,24 +247,34 @@ snd_tick:   ld a,(snd_on)
 .note:      ld (seq_ptr),hl
             call tone_pitch
 .cont:      ld a,(env_pos)
-            srl a
-            ld e,a
+            cp 9
+            jr c,.env
+            xor a                   ; a hangok közti szünet (snd_gap)
+            call tone_vol
+            jr .adv
+.env:       ld e,a
             ld d,0
             ld hl,ENVTAB
             add hl,de
             ld a,(hl)
             call tone_vol
+.adv:       ld a,(snd_gap)
+            add a,9
+            ld e,a
             ld a,(env_pos)
             inc a
-            cp 18
+            cp e
             jr c,.s
             xor a
 .s:         ld (env_pos),a
             ret
 ENVTAB:     db 15,14,13,11,9,7,5,3,1
 
-; HL = hangsorozat: elindítás
-play_seq:   di
+; HL = hangsorozat: elindítás (hangonként 9 kép = BASIC DURATION 2 x 9)
+play_seq:   xor a
+; A = szünet a hangok között (kép)
+play_seq_g: ld (snd_gap),a
+            di
             ld (seq_ptr),hl
             ld (seq_start),hl
             xor a
@@ -268,6 +298,7 @@ wait_seq:   halt
 
 SEQ_WIN:    dw 3948,3971,4022,4003,4013,4034,0FFFEh
 SEQ_H:      dw 3677,0FFFEh
+SEQ_PING:   dw 4040,0FFFEh
 SEQ_J:      dw 3258,0FFFEh
 
 ; ============================================================================
@@ -982,37 +1013,15 @@ intro:      ld hl,PAL_INTRO
             inc b
             inc b
             jr nz,.f4
-            ; felfutó hang
-            ld c,0
-.v1:        ld de,3800
-.p1:        push bc
-            push de
-            call tone_pitch
-            pop de
-            pop bc
-            ld a,c
-            call tone_vol
-            halt
-            halt
-            ld hl,80
-            add hl,de
-            ex de,hl
-            ld hl,4001
-            or a
-            sbc hl,de
-            jr nc,.p1
-            ld a,c
-            add a,3
-            ld c,a
-            cp 16
-            jr c,.v1
-            ; csillogás (BASIC 9-10. sor): XOR-ral nő, majd ugyanígy eltűnik
+            ; csillanás (BASIC 9-10. sor): XOR-ral nő, majd ugyanígy eltűnik,
+            ; közben egy rövid, magas csippanás
+            ld hl,SEQ_PING
+            call play_seq
             ld a,1
             call set_color
             ld c,0
 .st:        push bc
             call star
-            halt
             halt
             pop bc
             inc c
@@ -1023,36 +1032,12 @@ intro:      ld hl,PAL_INTRO
 .st2:       push bc
             call star
             halt
-            halt
             pop bc
             dec c
             jp p,.st2
             xor a
             ld (xormode),a
-            ; lecsengő hang
-            ld c,15
-.v2:        ld de,4000
-.p2:        push bc
-            push de
-            call tone_pitch
-            pop de
-            pop bc
-            ld a,c
-            call tone_vol
-            halt
-            halt
-            ld hl,-80
-            add hl,de
-            ex de,hl
-            ld hl,3799
-            or a
-            sbc hl,de
-            jr c,.p2
-            ld a,c
-            sub 3
-            ld c,a
-            jr nc,.v2
-            call snd_off
+            call snd_stop
             ld b,25
 .w:         halt
             djnz .w
@@ -1129,6 +1114,8 @@ T_ASM:      db "ASSEMBLY",0
 ; ============================================================================
 PAL_MENU:   db 01h,44h,54h,00h, 02h
 SCROLL_Y    equ 29
+MUSIC_GAP   equ 4               ; a menüzene: 9+4 kép hangonként (a BASIC-ben a
+                                ; futószöveg kiírása adta ezt a szünetet)
 
 menu:       call snd_stop
             xor a
@@ -1159,8 +1146,14 @@ menu:       call snd_stop
             ld (scr_ptr),hl
             xor a
             ld (scr_col),a
+            ld hl,SCRBUF
+            ld de,SCRBUF+1
+            ld bc,10*30-1
+            ld (hl),a
+            ldir
             ld hl,MUSIC
-            call play_seq
+            ld a,MUSIC_GAP
+            call play_seq_g
             call wait_release
 .loop:      halt
             call scroll_step
@@ -1283,44 +1276,41 @@ draw_logo:  ld hl,LOGO
             djnz .l
             ret
 
-; görgetett felirat: 1 képpont / kép, a 29..38. sorban, x = 8..247
+; görgetett felirat: 1 képpont / kép, a 29..38. sorban, x = 8..247.
+; A szöveg egy 1 bit/képpontos pufferben (SCRBUF, soronként 30 bájt) gördül;
+; képenként előbb a puffer kerül a képernyőre (a 2. szín az alsó félbájt:
+; a bal 4 képpont = a felső 4 bit, a jobb 4 = az alsó 4 bit), utána a puffer
+; tolódik egy képponttal balra, jobbról a következő betűoszloppal.
 scroll_step:
-            ld d,SCROLL_Y
+            ld de,SCRBUF
+            ld hl,8000h+SCROLL_Y*64+2
             ld c,10
-.row:       push de
-            push bc
-            ld e,8
-            call pixaddr
-            ld b,59
-.b:         ld a,(hl)
-            add a,a
-            and 0EEh
-            ld e,a
-            inc hl
-            ld a,(hl)
+.wr:        push hl
+            rept 30
+            ld a,(de)
+            ld b,a
             rrca
             rrca
             rrca
-            and 11h
-            or e
-            dec hl
+            rrca
+            and 0Fh
             ld (hl),a
-            inc hl
-            djnz .b
-            ; az utolsó bájt: balra tolva, jobbról az új képpont
-            ld a,(hl)
-            add a,a
-            and 0EEh
+            inc l
+            ld a,b
+            and 0Fh
             ld (hl),a
-            pop bc
-            pop de
-            push de
-            push bc
-            push hl
-            ; a betű C. sora (10-C)
-            ld a,10
-            sub c
-            ld c,a
+            inc l
+            inc de
+            endr
+            pop hl
+            ld a,l
+            add a,64
+            ld l,a
+            jr nc,.wn
+            inc h
+.wn:        dec c
+            jp nz,.wr
+            ; a betű glifje: HL = FONT + (kód-20h)*10
             ld hl,(scr_ptr)
             ld a,(hl)
             sub 20h
@@ -1332,29 +1322,31 @@ scroll_step:
             add hl,hl
             add hl,hl
             add hl,de
-            ld b,0
-            add hl,bc
             ld de,FONT
             add hl,de
-            ld a,(scr_col)
+            ex de,hl                ; DE = a glif
+            ld hl,SCRBUF+29         ; az 1. sor utolsó bájtja
+            ld c,10
+.sr:        ld a,(scr_col)
             ld b,a
-            ld a,(hl)
+            ld a,(de)
+            inc de
             inc b
 .sh:        dec b
             jr z,.got
             add a,a
             jr .sh
-.got:       pop hl
-            add a,a                 ; a képpont a C-be
-            jr nc,.n
-            ld a,(hl)
-            or 01h                  ; 2-es szín (sárga) a 3. képpontba
-            ld (hl),a
-.n:         pop bc
+.got:       add a,a                 ; a képpont a C-be
+            rept 30
+            rl (hl)
+            dec hl
+            endr
+            push de
+            ld de,60
+            add hl,de
             pop de
-            inc d
             dec c
-            jr nz,.row
+            jp nz,.sr
             ; a következő oszlop
             ld a,(scr_col)
             inc a
@@ -3808,6 +3800,7 @@ dir_cnt:    db 0
 seed:       dw 0
 snd_on:     db 0
 env_pos:    db 0
+snd_gap:    db 0
 seq_ptr:    dw 0
 seq_start:  dw 0
 cpat:       db 0
