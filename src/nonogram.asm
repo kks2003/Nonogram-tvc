@@ -1776,7 +1776,8 @@ help_screen:
             jr nz,.x
             KEYTEST 7,08h           ; ESC
             jr z,.k
-.x:         jp menu
+.x:         call menu_wipe          ; a leírás letörlése redőnnyel
+            jp menu
 T_CONT:     db "FOLYTATÁS: SZÓKÖZ",0
 
 HELP_TXT:   db 1,"A JÁTÉK",0
