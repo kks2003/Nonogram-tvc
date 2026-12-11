@@ -27,7 +27,7 @@ exe = os.path.join(a.obj, "harness")
 if not os.path.exists(exe):
     exe = build_emu.build(os.path.abspath(a.ep128web), os.path.abspath(a.obj))
 os.makedirs("/files", exist_ok=True)
-shutil.copy(os.path.join(ROOT, "build", "nonogram.cas"), "/files/nonogram.cas")
+shutil.copy(os.path.join(ROOT, "build", "NONOGRAM2026.CAS"), "/files/NONOGRAM2026.CAS")
 os.makedirs(a.out, exist_ok=True)
 for f in os.listdir(a.out):
     os.remove(os.path.join(a.out, f))
@@ -36,7 +36,7 @@ if a.wav:
     env["WAV"] = a.wav
 if a.dump:
     env["DUMP"] = a.dump
-r = subprocess.run([exe, os.path.abspath(a.roms), "nonogram", str(a.secs)], env=env,
+r = subprocess.run([exe, os.path.abspath(a.roms), "nonogram2026", str(a.secs)], env=env,
                    stdout=subprocess.PIPE, text=True)
 sys.stdout.write(r.stdout)
 from PIL import Image

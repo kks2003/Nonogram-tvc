@@ -12,7 +12,7 @@ A KKS2003 által 2022-ben TVC BASIC-ben írt Nonogram játék átírása Z80 ass
 
 ## Betöltés
 
-`NONOGRAM.CAS` – `LOAD` után `RUN`, vagy autostarttal indul.
+`NONOGRAM2026.CAS` – `LOAD` után `RUN`, vagy autostarttal indul.
 
 ## Menü
 
@@ -44,7 +44,7 @@ a kis kép mutatja az eddigi rajzot. Megoldás után nagyban látszik a kép, az
 Kell hozzá: Python 3 és [sjasmplus](https://github.com/z00m128/sjasmplus).
 
 ```
-python3 tools/build.py      # -> build/nonogram.cas
+python3 tools/build.py      # -> build/NONOGRAM2026.CAS
 ```
 
 A rejtvények (159 db), a zene és a logó adatait a build az eredeti BASIC programból

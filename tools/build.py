@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A Nonogram gépi kódú változatának fordítása:  python3 tools/build.py
-Kimenet: build/nonogram.cas  (Kell: Python 3, sjasmplus.)
+Kimenet: build/NONOGRAM2026.CAS  (Kell: Python 3, sjasmplus.)
 
 Az eredeti BASIC programból (eredeti/NONOGRAM_BASIC.CAS) veszi ki a
 feladványokat, a zenét és a logó adatait, és a saját betűkészletet
@@ -143,10 +143,10 @@ def main():
     sys.stdout.write(r.stdout + r.stderr)
     if r.returncode:
         sys.exit("hiba a fordításban")
-    cas = os.path.join(B, "nonogram.cas")
+    cas = os.path.join(B, "NONOGRAM2026.CAS")
     syms = open(os.path.join(B, "nonogram.sym")).read()
     end = int(re.search(r"^prog_end:\s+EQU\s+0x([0-9A-F]+)", syms, re.M | re.I).group(1), 16)
-    print("nonogram.cas: %d bájt, a program vége: %04Xh" % (os.path.getsize(cas), end))
+    print("NONOGRAM2026.CAS: %d bájt, a program vége: %04Xh" % (os.path.getsize(cas), end))
 
 
 if __name__ == "__main__":

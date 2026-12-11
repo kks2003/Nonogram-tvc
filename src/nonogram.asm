@@ -3895,7 +3895,7 @@ T_LEVEL:    db "SZINT SZÁMA: ",0
 
 prog_end:
             assert prog_end < 8000h, "a program nem fér el a 0-1. lapon"
-            savebin "nonogram.cas", cas_hdr, prog_end - cas_hdr
+            savebin "NONOGRAM2026.CAS", cas_hdr, prog_end - cas_hdr
 
 ; ---- változók (a 0. lapon, nem kerülnek a fájlba) -----------------------------
             org VARS
